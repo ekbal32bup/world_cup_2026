@@ -1,0 +1,215 @@
+
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0a1628; font-family: 'Segoe UI', sans-serif; }
+#map-container { width: 100%; position: relative; background: #0a1628; }
+#header { text-align: center; padding: 18px 10px 8px; }
+#header h1 { font-size: 22px; font-weight: 700; color: #fff; letter-spacing: 1px; }
+#header h1 span { color: #FFD700; }
+#header p { font-size: 12px; color: #aac; margin-top: 4px; }
+#map-svg { width: 100%; display: block; }
+#legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 20px; padding: 10px 20px 14px; }
+.leg { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #ccd; }
+.leg-box { width: 14px; height: 14px; border-radius: 2px; flex-shrink: 0; }
+#bottom-stats { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px 16px; }
+.conf-card { background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 14px; text-align: center; min-width: 80px; }
+.conf-name { font-size: 10px; color: #aac; font-weight: 600; letter-spacing: 0.5px; }
+.conf-num { font-size: 22px; font-weight: 700; color: #fff; line-height: 1.1; }
+.conf-denom { font-size: 10px; color: #778; }
+#tooltip { position: fixed; background: rgba(10,22,40,0.95); border: 1px solid rgba(255,215,0,0.3); border-radius: 8px; padding: 8px 12px; pointer-events: none; display: none; z-index: 999; color: #fff; font-size: 13px; max-width: 200px; }
+#tooltip .t-flag { font-size: 22px; }
+#tooltip .t-name { font-weight: 600; margin: 2px 0; }
+#tooltip .t-status { font-size: 11px; padding: 2px 6px; border-radius: 4px; display: inline-block; }
+</style>
+
+<div id="map-container">
+  <div id="header">
+    <h1>FIFA WORLD CUP <span>2026</span> — WHO QUALIFIED?</h1>
+    <p>48 nations &nbsp;·&nbsp; USA, Canada &amp; Mexico &nbsp;·&nbsp; June 11 – July 19, 2026</p>
+  </div>
+  <svg id="map-svg" viewBox="0 0 960 500"></svg>
+  <div id="legend">
+    <div class="leg"><div class="leg-box" style="background:#FFD700;border:2px solid #FFA500;"></div> Host nations (3)</div>
+    <div class="leg"><div class="leg-box" style="background:rgba(34,197,94,0.55);"></div> Qualified (45)</div>
+    <div class="leg"><div class="leg-box" style="background:rgba(239,68,68,0.55);"></div> Did not qualify</div>
+    <div class="leg"><div class="leg-box" style="background:rgba(168,85,247,0.55);"></div> Banned by FIFA (3)</div>
+    <div class="leg"><div class="leg-box" style="background:rgba(251,191,36,0.45);"></div> Withdrew</div>
+    <div class="leg"><div class="leg-box" style="background:rgba(100,116,139,0.45);"></div> Not in FIFA / N/A</div>
+  </div>
+  <div id="bottom-stats">
+    <div class="conf-card"><div class="conf-name">UEFA</div><div class="conf-num">16</div><div class="conf-denom">/ 55 nations</div></div>
+    <div class="conf-card"><div class="conf-name">CAF</div><div class="conf-num">10</div><div class="conf-denom">/ 54 nations</div></div>
+    <div class="conf-card"><div class="conf-name">AFC</div><div class="conf-num">9</div><div class="conf-denom">/ 47 nations</div></div>
+    <div class="conf-card"><div class="conf-name">CONMEBOL</div><div class="conf-num">7</div><div class="conf-denom">/ 10 nations</div></div>
+    <div class="conf-card"><div class="conf-name">CONCACAF</div><div class="conf-num">6</div><div class="conf-denom">/ 41 nations</div></div>
+    <div class="conf-card"><div class="conf-name">OFC</div><div class="conf-num">1</div><div class="conf-denom">/ 11 nations</div></div>
+  </div>
+</div>
+<div id="tooltip"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<script>
+const STATUS = {
+  host: { overlay: 'rgba(255,215,0,0.0)', border: '#FFD700', bw: 2.5 },
+  qualified: { overlay: 'rgba(34,197,94,0.52)', border: 'rgba(34,197,94,0.8)', bw: 0.4 },
+  dnq: { overlay: 'rgba(239,68,68,0.52)', border: 'rgba(220,60,60,0.7)', bw: 0.4 },
+  banned: { overlay: 'rgba(168,85,247,0.58)', border: 'rgba(150,70,230,0.8)', bw: 0.4 },
+  withdrew: { overlay: 'rgba(251,191,36,0.48)', border: 'rgba(230,170,20,0.7)', bw: 0.4 },
+  na: { overlay: 'rgba(100,116,139,0.50)', border: 'rgba(90,100,120,0.6)', bw: 0.3 }
+};
+
+// iso3166 alpha3 -> {status, flag emoji, display name}
+const COUNTRIES = {
+  USA:{s:'host',e:'🇺🇸',n:'United States'},CAN:{s:'host',e:'🇨🇦',n:'Canada'},MEX:{s:'host',e:'🇲🇽',n:'Mexico'},
+  ARG:{s:'qualified',e:'🇦🇷',n:'Argentina'},BRA:{s:'qualified',e:'🇧🇷',n:'Brazil'},URU:{s:'qualified',e:'🇺🇾',n:'Uruguay'},COL:{s:'qualified',e:'🇨🇴',n:'Colombia'},ECU:{s:'qualified',e:'🇪🇨',n:'Ecuador'},PAR:{s:'qualified',e:'🇵🇾',n:'Paraguay'},CHI:{s:'qualified',e:'🇨🇱',n:'Chile'},VEN:{s:'dnq',e:'🇻🇪',n:'Venezuela'},PER:{s:'dnq',e:'🇵🇪',n:'Peru'},BOL:{s:'dnq',e:'🇧🇴',n:'Bolivia'},
+  FRA:{s:'qualified',e:'🇫🇷',n:'France'},ESP:{s:'qualified',e:'🇪🇸',n:'Spain'},GER:{s:'qualified',e:'🇩🇪',n:'Germany'},ENG:{s:'qualified',e:'🏴󠁧󠁢󠁥󠁮󠁧󠁿',n:'England'},POR:{s:'qualified',e:'🇵🇹',n:'Portugal'},NED:{s:'qualified',e:'🇳🇱',n:'Netherlands'},BEL:{s:'qualified',e:'🇧🇪',n:'Belgium'},ITA:{s:'qualified',e:'🇮🇹',n:'Italy'},AUT:{s:'qualified',e:'🇦🇹',n:'Austria'},SCO:{s:'qualified',e:'🏴󠁧󠁢󠁳󠁣󠁴󠁿',n:'Scotland'},DEN:{s:'qualified',e:'🇩🇰',n:'Denmark'},SUI:{s:'qualified',e:'🇨🇭',n:'Switzerland'},HUN:{s:'qualified',e:'🇭🇺',n:'Hungary'},SVK:{s:'qualified',e:'🇸🇰',n:'Slovakia'},CRO:{s:'qualified',e:'🇭🇷',n:'Croatia'},SRB:{s:'qualified',e:'🇷🇸',n:'Serbia'},
+  GBR:{s:'qualified',e:'🏴󠁧󠁢󠁥󠁮󠁧󠁿',n:'Great Britain'},
+  MAR:{s:'qualified',e:'🇲🇦',n:'Morocco'},EGY:{s:'qualified',e:'🇪🇬',n:'Egypt'},SEN:{s:'qualified',e:'🇸🇳',n:'Senegal'},CIV:{s:'qualified',e:'🇨🇮',n:"Côte d'Ivoire"},CMR:{s:'qualified',e:'🇨🇲',n:'Cameroon'},TUN:{s:'qualified',e:'🇹🇳',n:'Tunisia'},NGA:{s:'qualified',e:'🇳🇬',n:'Nigeria'},GHA:{s:'qualified',e:'🇬🇭',n:'Ghana'},COD:{s:'qualified',e:'🇨🇩',n:'DR Congo'},TAN:{s:'qualified',e:'🇹🇿',n:'Tanzania'},
+  JPN:{s:'qualified',e:'🇯🇵',n:'Japan'},IRN:{s:'qualified',e:'🇮🇷',n:'Iran'},KOR:{s:'qualified',e:'🇰🇷',n:'South Korea'},AUS:{s:'qualified',e:'🇦🇺',n:'Australia'},SAU:{s:'qualified',e:'🇸🇦',n:'Saudi Arabia'},JOR:{s:'qualified',e:'🇯🇴',n:'Jordan'},UAE:{s:'qualified',e:'🇦🇪',n:'UAE'},UZB:{s:'qualified',e:'🇺🇿',n:'Uzbekistan'},QAT:{s:'qualified',e:'🇶🇦',n:'Qatar'},
+  NZL:{s:'qualified',e:'🇳🇿',n:'New Zealand'},
+  RUS:{s:'banned',e:'🇷🇺',n:'Russia'},BLR:{s:'banned',e:'🇧🇾',n:'Belarus'},KOS:{s:'banned',e:'🇽🇰',n:'Kosovo'},
+  CRI:{s:'dnq',e:'🇨🇷',n:'Costa Rica'},PAN:{s:'dnq',e:'🇵🇦',n:'Panama'},HON:{s:'dnq',e:'🇭🇳',n:'Honduras'},GUA:{s:'dnq',e:'🇬🇹',n:'Guatemala'},SLV:{s:'dnq',e:'🇸🇻',n:'El Salvador'},
+  POL:{s:'dnq',e:'🇵🇱',n:'Poland'},CZE:{s:'dnq',e:'🇨🇿',n:'Czech Republic'},GRE:{s:'dnq',e:'🇬🇷',n:'Greece'},ROU:{s:'dnq',e:'🇷🇴',n:'Romania'},SWE:{s:'dnq',e:'🇸🇪',n:'Sweden'},NOR:{s:'dnq',e:'🇳🇴',n:'Norway'},FIN:{s:'dnq',e:'🇫🇮',n:'Finland'},IRL:{s:'dnq',e:'🇮🇪',n:'Ireland'},ISR:{s:'dnq',e:'🇮🇱',n:'Israel'},UKR:{s:'dnq',e:'🇺🇦',n:'Ukraine'},TUR:{s:'dnq',e:'🇹🇷',n:'Turkey'},
+  CHN:{s:'dnq',e:'🇨🇳',n:'China'},IND:{s:'dnq',e:'🇮🇳',n:'India'},PAK:{s:'dnq',e:'🇵🇰',n:'Pakistan'},IRQ:{s:'dnq',e:'🇮🇶',n:'Iraq'},SYR:{s:'dnq',e:'🇸🇾',n:'Syria'},LIB:{s:'dnq',e:'🇱🇧',n:'Lebanon'},
+  ALG:{s:'dnq',e:'🇩🇿',n:'Algeria'},LBA:{s:'dnq',e:'🇱🇾',n:'Libya'},SDN:{s:'na',e:'🇸🇩',n:'Sudan'},SSD:{s:'na',e:'🇸🇸',n:'South Sudan'},ETH:{s:'dnq',e:'🇪🇹',n:'Ethiopia'},KEN:{s:'dnq',e:'🇰🇪',n:'Kenya'},ZAF:{s:'dnq',e:'🇿🇦',n:'South Africa'},ZIM:{s:'dnq',e:'🇿🇼',n:'Zimbabwe'},ZMB:{s:'dnq',e:'🇿🇲',n:'Zambia'},ANG:{s:'dnq',e:'🇦🇴',n:'Angola'},MOZ:{s:'dnq',e:'🇲🇿',n:'Mozambique'},MDG:{s:'na',e:'🇲🇬',n:'Madagascar'},
+};
+
+// Flag CDN using flagcdn.com (iso2 codes)
+const ISO3_TO_ISO2 = {
+  USA:'us',CAN:'ca',MEX:'mx',ARG:'ar',BRA:'br',URU:'uy',COL:'co',ECU:'ec',PAR:'py',CHI:'cl',VEN:'ve',PER:'pe',BOL:'bo',
+  FRA:'fr',ESP:'es',GER:'de',POR:'pt',NED:'nl',BEL:'be',ITA:'it',AUT:'at',DEN:'dk',SUI:'ch',HUN:'hu',SVK:'sk',CRO:'hr',SRB:'rs',GBR:'gb-eng',
+  MAR:'ma',EGY:'eg',SEN:'sn',CIV:'ci',CMR:'cm',TUN:'tn',NGA:'ng',GHA:'gh',COD:'cd',TAN:'tz',ALG:'dz',LBA:'ly',ZAF:'za',ETH:'et',KEN:'ke',ZIM:'zw',ZMB:'zm',ANG:'ao',MOZ:'mz',
+  JPN:'jp',IRN:'ir',KOR:'kr',AUS:'au',SAU:'sa',JOR:'jo',UAE:'ae',UZB:'uz',QAT:'qa',CHN:'cn',IND:'in',PAK:'pk',IRQ:'iq',SYR:'sy',
+  NZL:'nz',RUS:'ru',BLR:'by',
+  POL:'pl',CZE:'cz',GRE:'gr',ROU:'ro',SWE:'se',NOR:'no',FIN:'fi',IRL:'ie',ISR:'il',UKR:'ua',TUR:'tr',
+  CRI:'cr',PAN:'pa',HON:'hn',GUA:'gt',SLV:'sv',
+  SDN:'sd',SSD:'ss',MDG:'mg',JOR:'jo'
+};
+
+const svg = d3.select('#map-svg');
+const width = 960, height = 500;
+const proj = d3.geoNaturalEarth1().scale(153).translate([width/2, height/2]);
+const path = d3.geoPath().projection(proj);
+
+const defs = svg.append('defs');
+
+// ocean background
+svg.append('rect').attr('width',width).attr('height',height).attr('fill','#0d1f3c');
+
+// graticule
+const grat = d3.geoGraticule()();
+svg.append('path').datum(grat).attr('d',path).attr('fill','none').attr('stroke','rgba(255,255,255,0.04)').attr('stroke-width',0.5);
+
+const tooltip = document.getElementById('tooltip');
+
+function showTip(event, d) {
+  const iso3 = d.properties.ISO_A3 || d.properties.iso_a3 || '';
+  const info = COUNTRIES[iso3];
+  if (!info) return;
+  const sLabels = {host:'Host Nation 🏟️',qualified:'Qualified ✅',dnq:'Did not qualify ❌',banned:'Banned by FIFA 🚫',withdrew:'Withdrew',na:'Not in FIFA'};
+  const sColors = {host:'#FFD700',qualified:'#22c55e',dnq:'#ef4444',banned:'#a855f7',withdrew:'#fbbf24',na:'#94a3b8'};
+  tooltip.innerHTML = `<div class="t-flag">${info.e}</div><div class="t-name">${info.n}</div><span class="t-status" style="background:${sColors[info.s]}22;color:${sColors[info.s]};border:1px solid ${sColors[info.s]}55">${sLabels[info.s]||info.s}</span>`;
+  tooltip.style.display = 'block';
+  moveTip(event);
+}
+function moveTip(event) {
+  let x = event.clientX+14, y = event.clientY-40;
+  if (x+210 > window.innerWidth) x = event.clientX-220;
+  tooltip.style.left = x+'px'; tooltip.style.top = y+'px';
+}
+function hideTip() { tooltip.style.display='none'; }
+
+async function loadMap() {
+  const res = await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
+  const world = await res.json();
+  const countries = topojson.feature(world, world.objects.countries);
+  
+  // We need iso3 codes - use a mapping from numeric id
+  const numToIso3 = {
+    4:'AFG',8:'ALB',12:'ALG',24:'ANG',32:'ARG',36:'AUS',40:'AUT',50:'BGD',56:'BEL',64:'BTN',68:'BOL',76:'BRA',100:'BGR',116:'KHM',120:'CMR',124:'CAN',140:'CAF',144:'LKA',152:'CHI',156:'CHN',170:'COL',178:'COG',180:'COD',188:'CRI',191:'CRO',192:'CUB',203:'CZE',204:'BEN',208:'DEN',214:'DOM',218:'ECU',818:'EGY',222:'SLV',231:'ETH',246:'FIN',250:'FRA',266:'GAB',288:'GHA',300:'GRE',320:'GUA',324:'GUI',340:'HON',348:'HUN',356:'IND',360:'IDN',364:'IRN',368:'IRQ',372:'IRL',376:'ISR',380:'ITA',388:'JAM',392:'JPN',400:'JOR',398:'KAZ',404:'KEN',408:'PRK',410:'KOR',418:'LAO',422:'LIB',434:'LBA',440:'LTU',442:'LUX',454:'MWI',458:'MYS',484:'MEX',496:'MNG',504:'MAR',508:'MOZ',516:'NAM',524:'NPL',528:'NED',554:'NZL',558:'NIC',562:'NER',566:'NGA',578:'NOR',586:'PAK',591:'PAN',598:'PNG',600:'PAR',604:'PER',608:'PHL',616:'POL',620:'POR',630:'PUR',634:'QAT',642:'ROU',643:'RUS',682:'SAU',686:'SEN',703:'SVK',706:'SOM',710:'ZAF',724:'ESP',729:'SDN',752:'SWE',756:'SUI',760:'SYR',762:'TJK',764:'THA',768:'TGO',788:'TUN',792:'TUR',800:'UGA',804:'UKR',784:'UAE',826:'GBR',840:'USA',858:'URU',860:'UZB',862:'VEN',704:'VNM',887:'YEM',894:'ZMB',716:'ZIM',112:'BLR',807:'MKD',688:'SRB',499:'MNE',70:'BIH',191:'CRO',233:'EST',428:'LVA',440:'LTU',498:'MDA',792:'TUR'
+  };
+
+  const countryGroup = svg.append('g');
+
+  countries.features.forEach((feature, i) => {
+    const numId = parseInt(feature.id);
+    const iso3 = numToIso3[numId] || '';
+    const info = COUNTRIES[iso3];
+    const status = info ? info.s : 'na';
+    const stConfig = STATUS[status] || STATUS.na;
+    const iso2 = iso3 ? ISO3_TO_ISO2[iso3] : null;
+    
+    const gEl = countryGroup.append('g');
+    const clipId = `clip-${numId}-${i}`;
+    
+    // Add clipPath
+    defs.append('clipPath')
+      .attr('id', clipId)
+      .append('path')
+      .attr('d', path(feature));
+    
+    // Flag image if we have it
+    const bounds = path.bounds(feature);
+    const bx = bounds[0][0], by = bounds[0][1];
+    const bw = bounds[1][0] - bx, bh = bounds[1][1] - by;
+    
+    if (iso2 && bw > 2 && bh > 2) {
+      const flagUrl = `https://flagcdn.com/w80/${iso2.toLowerCase()}.png`;
+      // Expand bounds slightly so flag fills shape
+      const pad = Math.max(bw, bh) * 0.1;
+      gEl.append('image')
+        .attr('href', flagUrl)
+        .attr('x', bx - pad)
+        .attr('y', by - pad)
+        .attr('width', bw + pad*2)
+        .attr('height', bh + pad*2)
+        .attr('preserveAspectRatio', 'xMidYMid slice')
+        .attr('clip-path', `url(#${clipId})`)
+        .on('error', function() { d3.select(this).attr('opacity',0); });
+    }
+    
+    // Base country fill (shown when no flag / as fallback)
+    const baseFill = iso2 ? 'rgba(30,50,80,0.3)' : 'rgba(30,50,80,0.7)';
+    
+    // Status overlay
+    gEl.append('path')
+      .datum(feature)
+      .attr('d', path)
+      .attr('fill', stConfig.overlay)
+      .attr('stroke', stConfig.border)
+      .attr('stroke-width', stConfig.bw)
+      .style('cursor', info ? 'pointer' : 'default')
+      .on('mousemove', (event, d) => showTip(event, d))
+      .on('mouseleave', hideTip);
+
+    // Host nation: gold thick border on top
+    if (status === 'host') {
+      gEl.append('path')
+        .datum(feature)
+        .attr('d', path)
+        .attr('fill', 'none')
+        .attr('stroke', '#FFD700')
+        .attr('stroke-width', 2.5)
+        .style('pointer-events','none');
+    }
+    
+    // Store iso3 on feature for tooltip
+    feature.properties.ISO_A3 = iso3;
+  });
+
+  // Country borders on top (thin global outline)
+  svg.append('path')
+    .datum(topojson.mesh(world, world.objects.countries, (a,b) => a !== b))
+    .attr('d', path)
+    .attr('fill','none')
+    .attr('stroke','rgba(255,255,255,0.18)')
+    .attr('stroke-width', 0.35)
+    .style('pointer-events','none');
+}
+
+loadMap().catch(e => {
+  console.error(e);
+  svg.append('text').attr('x',480).attr('y',250).attr('text-anchor','middle').attr('fill','#fff').text('Map loading...');
+});
+</script>
